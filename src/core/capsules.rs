@@ -78,7 +78,7 @@ pub fn list(root: &Path, name: &str) -> Result<Vec<Capsule>, String> {
         if id.starts_with('.') { continue; }
         out.push(load(root,name,&id).map_err(|e| format!("Капсула {id}: {e}"))?);
     }
-    out.sort_by_key(|c| std::cmp::Reverse(capsule_order(c))); Ok(out)
+    out.sort_by(|a,b| capsule_order(b).cmp(&capsule_order(a))); Ok(out)
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StorageLimits {
