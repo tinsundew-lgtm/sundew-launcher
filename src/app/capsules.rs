@@ -42,6 +42,7 @@ impl LimeApp {
     }
     fn capsule_action(&mut self, inst: &Instance, action: u8, id: String) {
         if self.capsules.job.is_some() { return; }
+        if action != 4 { self.capsules.diagnostic_step = None; }
         let root = self.root.clone(); let inst = inst.clone();
         let label = self.capsules.label.clone(); let worlds = self.capsules.worlds;
         let limits = self.capsules.limits.clone();
