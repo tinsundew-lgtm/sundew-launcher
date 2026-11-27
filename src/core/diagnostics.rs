@@ -1,6 +1,26 @@
 //! Evidence-based hints, not an automatic mod-conflict solver.
 use std::{fs::File, io::{Read, Seek, SeekFrom}, path::Path};
 use super::instance::{self, Instance};
+pub struct Guidance {
+    pub title: &'static str,
+    pub steps: &'static [&'static str],
+}
+pub fn guidance(text: &str) -> Vec<Guidance> {
+    let text=text.to_lowercase();
+    let mut out=Vec::new();
+    for (needles,title,steps) in [
+        (&["outofmemoryerror","java heap space","нехватка памяти java"][..],"Проверка памяти",&["Остановите игру и посмотрите выделенную RAM в настройках сборки.","Сверьте лимит со свободной памятью компьютера; оставьте память системе и другим приложениям.","Меняйте один параметр за раз, повторите запуск и сравните новый журнал."][..]),
+        (&["unsupportedclassversionerror","несовместимая java"][..],"Проверка Java",&["Сверьте требования Minecraft и загрузчика к версии Java.","Проверьте пользовательский путь Java в настройках сборки. При необходимости выберите подходящую Java или автоматический подбор.","Повторите запуск и проверьте новый журнал, а не старую ошибку."][..]),
+        (&["incompatible mods","modresolutionexception","requires version","недостающей зависимости","повторяющийся fabric mod id"][..],"Совместимость модов",&["Выпишите названия и требования из строк requires/depends или сообщения о дублирующемся id.","Создайте капсулу. Сравните содержимое с известной вам рабочей капсулой; последняя не обязательно рабочая.","Вручную проверьте Minecraft, загрузчик и зависимости указанных модов. Не отключайте все моды одновременно.","После одного изменения повторите запуск. При ухудшении восстановите выбранную капсулу с подтверждением."][..]),
+        (&["mixinapplyerror","invalidmixinexception","ошибка применения mixin"][..],"Проверка Mixin",&["Посмотрите Caused by и имена модов рядом с ошибкой: это подсказка, не доказательство виновности.","Создайте капсулу, проверьте совместимость упомянутых модов и версий загрузчика.","Проверяйте по одному изменению на копии сборки либо с возможностью отката. Не открывайте важный мир без резервной копии."][..]),
+        (&["glfw error 65542","pixel format not accelerated","инициализировать графику"][..],"Проверка графики",&["Проверьте модель видеокарты и требования Minecraft к OpenGL.","Установите подходящий драйвер только из официального источника производителя.","Повторите запуск; удаление миров или модов не исправляет отсутствие поддержки OpenGL."][..]),
+        (&["unable to access jarfile","could not find or load main class","не читается jar/zip","не найден стартовый файл"][..],"Проверка игровых файлов",&["Остановите игру и создайте капсулу перед изменением файлов.","Проверьте выбранную версию и путь к сборке; поврежденный мод восстановите из проверенной капсулы или доверенного источника.","Не удаляйте миры. Повторите запуск и сравните новый журнал."][..]),
+    ] {
+        if needles.iter().any(|needle|text.contains(needle)) { out.push(Guidance{title,steps}); }
+    }
+    if out.is_empty() { out.push(Guidance{title:"Недостаточно данных",steps:&["Если журналов нет, запустите сборку и повторите диагностику после ошибки.","Откройте журнал, найдите последнюю ошибку и Caused by. Старый журнал может относиться к другому запуску.","Сравните изменения с известной рабочей капсулой. Не удаляйте файлы наугад; отсутствие сигнатур не означает исправность."]}); }
+    out
+}
 pub fn analyze_text(text: &str) -> Vec<String> {
     let t = text.to_lowercase(); let mut out = Vec::new();
     for (needles, hint) in [
@@ -62,4 +82,15 @@ pub fn inspect(root: &Path, inst: &Instance) -> Result<Vec<String>,String> {
     for (id,files) in ids {if files.len()>1{out.push(format!("Повторяющийся Fabric mod id «{id}»: {}. Это признак дублирования; перед отключением создайте капсулу.",files.join(", ")));}}
     Ok(out)
 }
-#[cfg(test)] mod tests { use super::*; #[test] fn hints_require_evidence() { assert!(analyze_text("fine")[0].contains("нет известных")); assert!(analyze_text("java.lang.OutOfMemoryError")[0].contains("памяти")); assert!(analyze_text("UnsupportedClassVersionError")[0].contains("Java")); } }
+#[cfg(test)] mod tests { use super::*;
+    #[test] fn wizard_selects_only_evidenced_guidance() {
+        let unknown=guidance("обычный журнал");
+        assert_eq!(unknown.len(),1); assert_eq!(unknown[0].title,"Недостаточно данных");
+        let matched=guidance("OutOfMemoryError; UnsupportedClassVersionError");
+        assert_eq!(matched.len(),2);
+        assert_eq!(matched[0].title,"Проверка памяти"); assert_eq!(matched[1].title,"Проверка Java");
+        let localized=guidance(&analyze_text("ModResolutionException").join("\n"));
+        assert_eq!(localized[0].title,"Совместимость модов");
+        assert!(localized[0].steps.iter().any(|s|s.contains("капсулу")));
+    }
+    #[test] fn hints_require_evidence() { assert!(analyze_text("fine")[0].contains("нет известных")); assert!(analyze_text("java.lang.OutOfMemoryError")[0].contains("памяти")); assert!(analyze_text("UnsupportedClassVersionError")[0].contains("Java")); } }

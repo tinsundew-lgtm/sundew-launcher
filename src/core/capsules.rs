@@ -78,7 +78,89 @@ pub fn list(root: &Path, name: &str) -> Result<Vec<Capsule>, String> {
         if id.starts_with('.') { continue; }
         out.push(load(root,name,&id).map_err(|e| format!("Капсула {id}: {e}"))?);
     }
-    out.sort_by(|a,b| b.id.cmp(&a.id)); Ok(out)
+    out.sort_by_key(|c| std::cmp::Reverse(capsule_order(c))); Ok(out)
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct StorageLimits {
+    pub max_capsules: usize,
+    pub max_mib: u64,
+}
+#[derive(Clone, Debug, Default)]
+pub struct StorageUsage {
+    pub instance_bytes: u64,
+    pub capsule_bytes: u64,
+    pub capsule_count: usize,
+}
+fn directory_size(path: &Path) -> Result<u64, String> {
+    plain(path)?;
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(err(e)),
+    };
+    if meta.is_file() { return Ok(meta.len()); }
+    if !meta.is_dir() { return Err("Необычный файл в папке данных".into()); }
+    let mut bytes = 0u64;
+    for entry in fs::read_dir(path).map_err(err)? {
+        bytes = bytes.saturating_add(directory_size(&entry.map_err(err)?.path())?);
+    }
+    Ok(bytes)
+}
+pub fn storage_usage(root: &Path, name: &str) -> Result<StorageUsage, String> {
+    let items = list(root, name)?;
+    Ok(StorageUsage {
+        instance_bytes: directory_size(&instance::instance_dir(root, name))?,
+        capsule_bytes: directory_size(&store(root, name))?,
+        capsule_count: items.len(),
+    })
+}
+pub fn storage_limits(root: &Path, name: &str) -> Result<StorageLimits, String> {
+    let path = instance::instance_dir(root, name).join("capsule-limits.json");
+    plain(&path)?;
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(err),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(StorageLimits::default()),
+        Err(e) => Err(err(e)),
+    }
+}
+pub fn save_storage_limits(root: &Path, name: &str, limits: &StorageLimits) -> Result<(), String> {
+    let path = instance::instance_dir(root, name).join("capsule-limits.json");
+    plain(&path)?;
+    fs::write(path, serde_json::to_vec_pretty(limits).map_err(err)?).map_err(err)
+}
+fn capsule_order(c: &Capsule) -> (u64, u32, &str) {
+    let nanos=c.id.rsplit_once('-').and_then(|(_,n)|n.parse().ok()).unwrap_or(0);
+    (c.created,nanos,&c.id)
+}
+/// Suggest old snapshots only; the newest snapshot is always retained, even over budget.
+pub fn cleanup_candidates(items: &[Capsule], limits: &StorageLimits) -> Vec<String> {
+    let mut sorted: Vec<_> = items.iter().collect();
+    sorted.sort_by(|a, b| capsule_order(b).cmp(&capsule_order(a)));
+    let mut bytes = 0u64;
+    let mut out = Vec::new();
+    for (index, capsule) in sorted.iter().enumerate() {
+        bytes = capsule.files.iter().fold(bytes, |sum, f| sum.saturating_add(f.size));
+        if index > 0 && ((limits.max_capsules > 0 && index >= limits.max_capsules)
+            || (limits.max_mib > 0 && bytes > limits.max_mib.saturating_mul(1048576))) {
+            out.push(capsule.id.clone());
+        }
+    }
+    out
+}
+pub fn delete_capsules(root: &Path, name: &str, ids: &[String]) -> Result<(), String> {
+    let items = list(root, name)?;
+    let newest = items.iter().max_by(|a,b| capsule_order(a).cmp(&capsule_order(b))).map(|c| c.id.as_str());
+    let mut unique = std::collections::HashSet::new();
+    for id in ids {
+        valid_id(id)?;
+        if !unique.insert(id) || !items.iter().any(|c| &c.id == id) || newest == Some(id.as_str()) {
+            return Err("Список очистки изменился или содержит последнюю капсулу; обновите предпросмотр".into());
+        }
+        // Validate every descendant before any deletion; never traverse links/junctions.
+        directory_size(&store(root, name).join(id))?;
+    }
+    for id in ids { fs::remove_dir_all(store(root, name).join(id)).map_err(err)?; }
+    Ok(())
 }
 pub fn create(root: &Path, inst: &Instance, label: &str, include_saves: bool) -> Result<Capsule, String> {
     let base = store(root,&inst.name); plain(&base)?; fs::create_dir_all(&base).map_err(err)?;
@@ -166,6 +248,58 @@ pub fn restore(root: &Path, inst: &Instance, id: &str) -> Result<Instance,String
 mod tests {
     use super::*;
     fn fixture() -> (PathBuf,Instance) { let root = std::env::temp_dir().join(format!("lime-capsule-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())); let i = Instance { name:"test".into(), ..Default::default() }; fs::create_dir_all(instance::instance_mines(&root,&i.name).join("mods")).unwrap(); (root,i) }
+    #[test] fn cleanup_requires_valid_selection_and_keeps_newest() {
+        let (r,i)=fixture(); let g=instance::instance_mines(&r,&i.name);
+        fs::write(g.join("mods/a.jar"),b"game").unwrap();
+        let old=create(&r,&i,"old",false).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        let newest=create(&r,&i,"new",false).unwrap();
+        let limits=StorageLimits{max_capsules:1,max_mib:0};
+        save_storage_limits(&r,&i.name,&limits).unwrap();
+        assert_eq!(storage_limits(&r,&i.name).unwrap().max_capsules,1);
+        let candidates=cleanup_candidates(&list(&r,&i.name).unwrap(),&limits);
+        assert_eq!(candidates,vec![old.id.clone()]);
+        assert!(delete_capsules(&r,&i.name,&[old.id.clone(),"../escape".into()]).is_err());
+        assert_eq!(list(&r,&i.name).unwrap().len(),2);
+        assert!(delete_capsules(&r,&i.name,&[newest.id.clone()]).is_err());
+        let before=storage_usage(&r,&i.name).unwrap();
+        delete_capsules(&r,&i.name,&candidates).unwrap();
+        let after=storage_usage(&r,&i.name).unwrap();
+        assert!(after.capsule_bytes<before.capsule_bytes);
+        assert_eq!(after.capsule_count,1);
+        assert_eq!(fs::read(g.join("mods/a.jar")).unwrap(),b"game");
+        assert!(cleanup_candidates(&list(&r,&i.name).unwrap(),&StorageLimits::default()).is_empty());
+        fs::remove_dir_all(r).unwrap();
+    }
+    #[test] fn cleanup_orders_subsecond_ids_numerically() {
+        let (r,i)=fixture();
+        let mut early=create(&r,&i,"",false).unwrap();
+        let mut late=early.clone();
+        early.created=1; early.id="1-9".into(); late.created=1; late.id="1-10".into();
+        assert_eq!(cleanup_candidates(&[early.clone(),late],&StorageLimits{max_capsules:1,max_mib:0}),vec![early.id]);
+        fs::remove_dir_all(r).unwrap();
+    }
+    #[cfg(windows)]
+    #[test] fn cleanup_rejects_junction_without_touching_target() {
+        let (r,i)=fixture();
+        let old=create(&r,&i,"old",false).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        create(&r,&i,"new",false).unwrap();
+        let outside=r.join("outside"); fs::create_dir(&outside).unwrap(); fs::write(outside.join("keep"),b"safe").unwrap();
+        let link=store(&r,&i.name).join(&old.id).join("unexpected-link");
+        let status=std::process::Command::new("cmd").args(["/C","mklink","/J"]).arg(&link).arg(&outside).output().unwrap();
+        assert!(status.status.success(),"{}",String::from_utf8_lossy(&status.stderr));
+        assert!(delete_capsules(&r,&i.name,&[old.id]).is_err());
+        assert_eq!(fs::read(outside.join("keep")).unwrap(),b"safe");
+        fs::remove_dir(link).unwrap(); fs::remove_dir_all(r).unwrap();
+    }
+    #[test] fn cleanup_size_budget_preserves_last_snapshot() {
+        let (r,i)=fixture(); let g=instance::instance_mines(&r,&i.name);
+        fs::write(g.join("mods/a.jar"),vec![0u8;1048577]).unwrap();
+        let c=create(&r,&i,"large",false).unwrap();
+        assert!(cleanup_candidates(&[c],&StorageLimits{max_capsules:0,max_mib:1}).is_empty());
+        fs::remove_dir_all(r).unwrap();
+    }
     #[test] fn roundtrip_and_safety_copy() {
         let (r,i)=fixture(); let g=instance::instance_mines(&r,&i.name);
         fs::write(g.join("mods/a.jar"),b"old").unwrap(); fs::create_dir_all(g.join("saves")).unwrap(); fs::write(g.join("saves/world"),b"world").unwrap();
