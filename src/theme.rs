@@ -110,16 +110,16 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [u8; 3] {
 pub fn build_palette(dark: bool, accent: [u8; 3], pixel: bool) -> Palette {
     let accent = Color32::from_rgb(accent[0], accent[1], accent[2]);
     let base = if pixel && dark {
-        // near-black neutral greys with a green accent
+        // Graphite stone surfaces; the accent remains user-selectable.
         Palette {
             pixel: true,
-            bg: rgb(0x16, 0x17, 0x18),
-            panel: rgb(0x1e, 0x1f, 0x20),
-            card: rgb(0x1e, 0x1f, 0x20),
-            hover_bg: rgb(0x2a, 0x2b, 0x2e),
-            divider: rgb(0x2c, 0x2d, 0x30),
-            button: rgb(0x26, 0x27, 0x2a),
-            input: rgb(0x13, 0x13, 0x14),
+            bg: rgb(0x12, 0x16, 0x18),
+            panel: rgb(0x19, 0x20, 0x22),
+            card: rgb(0x21, 0x29, 0x2b),
+            hover_bg: rgb(0x2e, 0x39, 0x39),
+            divider: rgb(0x3b, 0x47, 0x45),
+            button: rgb(0x2b, 0x35, 0x35),
+            input: rgb(0x0e, 0x13, 0x15),
             text: rgb(0xf2, 0xf3, 0xf2),
             muted: rgb(0x90, 0x94, 0x91),
             danger: rgb(0xe5, 0x48, 0x4d),
@@ -189,7 +189,7 @@ pub fn apply(ctx: &egui::Context, dark: bool, accent: [u8; 3], scale: f32, compa
     v.selection.bg_fill = p.green_pale;
     v.selection.stroke = Stroke::new(1.0, p.green);
 
-    let radius = CornerRadius::same(if pixel { 3 } else { 8 });
+    let radius = CornerRadius::same(if pixel { 0 } else { 8 });
     for w in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
@@ -214,7 +214,7 @@ pub fn apply(ctx: &egui::Context, dark: bool, accent: [u8; 3], scale: f32, compa
     v.widgets.active.bg_stroke = Stroke::new(1.0, p.green);
     // also drives `.strong()` text
     v.widgets.active.fg_stroke = Stroke::new(1.0, if dark { Color32::WHITE } else { Color32::BLACK });
-    v.window_corner_radius = CornerRadius::same(if pixel { 4 } else { 14 });
+    v.window_corner_radius = CornerRadius::same(if pixel { 0 } else { 14 });
     v.window_shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if dark { 120 } else { 40 }) };
     v.popup_shadow = v.window_shadow;
     ctx.set_visuals_of(Theme::Dark, v.clone());

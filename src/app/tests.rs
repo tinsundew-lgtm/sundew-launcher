@@ -416,6 +416,26 @@ fn every_page_renders_at_several_window_sizes() {
 }
 
 #[test]
+fn block_library_cards_keep_actions_inside_cover() {
+    let _g = lock();
+    let mut h = H::new(vec![fabric_instance("A very long Minecraft adventure name")]);
+    h.size = egui::vec2(760.0, 1100.0);
+    for _ in 0..12 { h.frame(vec![]); }
+    let name = "A very long Minecraft adventure name";
+    let card = h.rects(&format!("card:{name}"))[0];
+    let play = h.rects(&format!("card-play:{name}"))[0];
+    assert!(card.contains_rect(play));
+    h.snapshot("redesign-library");
+    h.click(&format!("card:{name}"));
+    assert_eq!(h.app.page, Page::Instance);
+    for _ in 0..12 { h.frame(vec![]); }
+    h.snapshot("redesign-instance");
+    open_settings(&mut h);
+    for _ in 0..12 { h.frame(vec![]); }
+    h.snapshot("redesign-settings");
+}
+
+#[test]
 fn library_search_field_filters_cards() {
     let _g = lock();
     let mut h = H::new(vec![fabric_instance("Alpha"), fabric_instance("Beta")]);
@@ -433,6 +453,19 @@ fn library_search_field_filters_cards() {
 fn open_settings(h: &mut H) {
     h.click("Настройки"); // the rail gear is registered first
     assert_eq!(h.app.page, Page::Other);
+}
+
+#[test]
+fn optional_pixel_font_can_be_selected_and_saved() {
+    let _g = lock();
+    let mut h = H::new(vec![]);
+    h.size = egui::vec2(1280.0, 4000.0);
+    open_settings(&mut h);
+    h.frame(vec![]);
+    h.click_nth("Пиксельный", h.rects("Пиксельный").len() - 1);
+    assert_eq!(h.app.state.ui.font, prefs::FontChoice::Pixel);
+    assert_eq!(instance::load_state(&h.root).ui.font, prefs::FontChoice::Pixel);
+    h.snapshot("redesign-pixel-font");
 }
 
 #[test]

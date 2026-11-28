@@ -150,6 +150,15 @@ fn setup_fonts(ctx: &egui::Context, choice: prefs::FontChoice) {
                 }
             }
         }
+        prefs::FontChoice::Pixel => {
+            for (name, weight) in [("pixel-regular", 400.0), ("pixel-bold", 700.0)] {
+                let tweak = egui::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", weight)]), ..Default::default() };
+                let data = egui::FontData::from_static(include_bytes!("../assets/fonts/Tiny5.ttf")).tweak(tweak);
+                fonts.font_data.insert(name.to_owned(), Arc::new(data));
+            }
+            fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "pixel-regular".to_owned());
+            bold_font = Some("pixel-bold".to_owned());
+        }
         prefs::FontChoice::Builtin => {}
     }
     // bold family: the bold font first, then everything ordinary text falls back to
@@ -849,7 +858,7 @@ impl LimeApp {
                 egui::Frame::new()
                     .fill(theme::card())
                     .stroke(Stroke::new(1.0, if bad { theme::danger() } else { theme::green() }))
-                    .corner_radius(egui::CornerRadius::same(12))
+                    .corner_radius(egui::CornerRadius::same(if theme::pixel() { 0 } else { 12 }))
                     .inner_margin(egui::Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.set_max_width(560.0);
@@ -914,9 +923,9 @@ fn open_in_explorer(path: &std::path::Path) {
 fn error_banner(ui: &mut egui::Ui, title: &str, detail: &str) -> bool {
     let mut retry = false;
     egui::Frame::new()
-        .fill(egui::Color32::from_rgb(0x2e, 0x1d, 0x1b))
+        .fill(theme::mix(theme::card(), theme::danger(), 0.12))
         .stroke(Stroke::new(1.0, theme::danger()))
-        .corner_radius(egui::CornerRadius::same(12))
+                .corner_radius(egui::CornerRadius::same(if theme::pixel() { 0 } else { 12 }))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1274,6 +1283,22 @@ impl LimeApp {
     /// Главная вкладка «Сборки»: «Продолжить» + библиотека карточек.
     fn draw_home(&mut self, ui: &mut egui::Ui) {
         ui.add_space(16.0);
+        ui::card().inner_margin(egui::Margin::same(20)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui::heading(ui, "Ваш следующий мир");
+            ui.label(RichText::new("Библиотека Minecraft · ваши сборки, ваши приключения").color(theme::muted()));
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui::chip(ui, &format!("Сборок: {}", self.state.instances.len()), theme::green_dark());
+                if ui::primary(ui, Some(Icon::Plus), "Новая сборка") {
+                    self.open_new_instance_dialog();
+                }
+                if ui::secondary(ui, Some(Icon::Import), "Импорт") {
+                    self.open_new_instance_tab(3);
+                }
+            });
+        });
+        ui.add_space(16.0);
 
         if self.state.instances.is_empty() {
             ui.add_space(40.0);
@@ -1301,7 +1326,7 @@ impl LimeApp {
         // ---- Продолжить ----
         ui.label(RichText::new("Продолжить").size(17.0).family(ui::bold_family()));
         ui.add_space(4.0);
-        for idx in self.recent_instances().into_iter().take(3) {
+        for idx in self.recent_instances().into_iter().take(1) {
             let inst = self.state.instances[idx].clone();
             ui::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1454,12 +1479,12 @@ impl LimeApp {
         let inst = self.state.instances[idx].clone();
         let running = launch::is_running(&inst.name);
         let (cw, ch) = self.state.ui.card_size.cover();
+        let cw = cw.min(ui.available_width().max(1.0));
         let (hit, resp) = ui.allocate_exact_size(egui::vec2(cw, ch), egui::Sense::click());
         ui::reg(&format!("card:{}", inst.name), hit);
         let now = ui.ctx().input(|i| i.time);
         let enter = fx::ease_out_cubic(fx::progress(now, self.page_t0, idx as f32 * 0.045, 0.3));
         let hover = ui::anim(ui.ctx(), resp.id.with("pop"), resp.hovered(), 0.15);
-        let hovered = resp.hovered();
         // where the card is drawn: a bit low while flying in, a bit high when hovered
         let rect = hit.translate(egui::vec2(0.0, (1.0 - enter) * 14.0 - 3.0 * hover));
         let saved_opacity = ui.opacity();
@@ -1474,6 +1499,8 @@ impl LimeApp {
         let base = theme::card();
         ui::paint_gradient_notched(&painter, inner, 3.0, theme::mix(base, tint, 0.42 + 0.1 * hover), theme::mix(base, tint, 0.12 + 0.04 * hover));
 
+        ui::paint_block_landscape(&painter, inner, tint, inst.name.bytes().fold(0usize, |a, b| a.wrapping_add(b as usize)));
+
         // the icon grows a little when hovered
         let isz = (ch * 0.42 * (1.0 + 0.07 * hover)).round();
         let icon = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + ch * 0.36 - 2.0 * hover), egui::vec2(isz, isz));
@@ -1482,12 +1509,12 @@ impl LimeApp {
         // dark fade under the text
         let fade = egui::Rect::from_min_max(egui::pos2(inner.left(), inner.top() + inner.height() * 0.48), inner.right_bottom());
         ui::paint_gradient_notched(&painter, fade, 3.0, egui::Color32::TRANSPARENT, egui::Color32::from_black_alpha(215));
-        let name = truncate(&inst.name, (((cw - 24.0) / 8.6) as usize).max(6));
+        let name = truncate(&inst.name, (((cw - 76.0) / 8.6) as usize).max(6));
         painter.text(egui::pos2(rect.left() + 12.0, rect.bottom() - 36.0), egui::Align2::LEFT_TOP, name, egui::FontId::new(15.0, ui::bold_family()), egui::Color32::WHITE);
         painter.text(
             egui::pos2(rect.left() + 12.0, rect.bottom() - 18.0),
             egui::Align2::LEFT_TOP,
-            truncate(&format!("{} · {}", loader_title(&inst.loader), inst.game_version), (((cw - 24.0) / 6.6) as usize).max(8)),
+            truncate(&format!("{} · {}", loader_title(&inst.loader), inst.game_version), (((cw - 76.0) / 6.6) as usize).max(8)),
             egui::FontId::proportional(11.5),
             egui::Color32::from_white_alpha(185),
         );
@@ -1503,10 +1530,11 @@ impl LimeApp {
             painter.text(tag.center(), egui::Align2::CENTER_CENTER, "запущена", egui::FontId::new(11.5, ui::bold_family()), theme::accent_fg());
         }
 
-        // play / stop key at the right edge (visible on hover or while running)
+        // Keep the primary action discoverable without a pointer hover.
         let play = egui::Rect::from_center_size(egui::pos2(rect.right() - 28.0, rect.bottom() - 28.0), egui::vec2(38.0, 38.0));
         let play_resp = ui.interact(play, ui.id().with(("card-play", idx)), egui::Sense::click());
-        if hovered || play_resp.hovered() || running {
+        ui::reg(&format!("card-play:{}", inst.name), play);
+        {
             let kind = if running { ui::BtnKind::Danger } else { ui::BtnKind::Primary };
             let (face, lip, fg, hi) = ui::key_colors(kind, true, play_resp.hovered());
             let f = ui::paint_key(&painter, play, face, lip, play_resp.is_pointer_button_down_on(), hi);
@@ -2398,13 +2426,12 @@ impl LimeApp {
             }
 
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut p.compact, "Компактный интерфейс");
-                ui.add_space(14.0);
+            ui.checkbox(&mut p.compact, "Компактный интерфейс");
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Шрифт").color(theme::muted()).size(12.0));
-                let fonts = [prefs::FontChoice::Manrope, prefs::FontChoice::System, prefs::FontChoice::Builtin];
+                let fonts = [prefs::FontChoice::Manrope, prefs::FontChoice::Pixel, prefs::FontChoice::System, prefs::FontChoice::Builtin];
                 let mut sel = fonts.iter().position(|m| *m == p.font).unwrap_or(0);
-                if ui::pill_tabs(ui, &[(None, "Manrope"), (None, "Системный"), (None, "Встроенный")], &mut sel) {
+                if ui::pill_tabs(ui, &[(None, "Обычный"), (None, "Пиксельный"), (None, "Системный"), (None, "Встроенный")], &mut sel) {
                     p.font = fonts[sel];
                 }
             });

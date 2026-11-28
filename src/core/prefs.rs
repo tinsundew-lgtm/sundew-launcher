@@ -29,6 +29,8 @@ pub enum FontChoice {
     /// Manrope, bundled with the launcher (SIL OFL).
     #[default]
     Manrope,
+    /// Tiny5, a bundled pixel font with Cyrillic support (SIL OFL).
+    Pixel,
     /// Segoe UI (or Arial) from Windows.
     System,
     /// egui's bundled font.
@@ -298,6 +300,24 @@ mod tests {
         let p: UiPrefs = serde_json::from_str(r#"{"theme":"light","scale":9.0}"#).unwrap();
         assert_eq!(p.theme, ThemeMode::Light);
         assert_eq!(p.sanitized().scale, 1.5);
+    }
+
+    #[test]
+    fn font_choice_round_trips_without_changing_legacy_defaults() {
+        for (font, stored) in [
+            (FontChoice::Manrope, "manrope"),
+            (FontChoice::Pixel, "pixel"),
+            (FontChoice::System, "system"),
+            (FontChoice::Builtin, "builtin"),
+        ] {
+            let prefs: UiPrefs = serde_json::from_value(serde_json::json!({ "font": stored })).unwrap();
+            assert_eq!(prefs.font, font);
+            let saved = serde_json::to_value(&prefs).unwrap();
+            assert_eq!(saved["font"], stored);
+            assert_eq!(serde_json::from_value::<UiPrefs>(saved).unwrap(), prefs);
+        }
+        let legacy: UiPrefs = serde_json::from_str(r#"{"style":"pixel"}"#).unwrap();
+        assert_eq!(legacy.font, FontChoice::Manrope, "pixel widgets do not opt into a pixel font");
     }
 
     #[test]

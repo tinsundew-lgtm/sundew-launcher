@@ -659,6 +659,22 @@ fn paint_tile_rgb(ui: &Ui, rect: Rect, name: &str, (r, g, b): (u8, u8, u8)) {
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, Color32::BLACK);
 }
 
+/// Original block landscape, generated without game textures.
+pub fn paint_block_landscape(painter: &egui::Painter, rect: Rect, tint: Color32, seed: usize) {
+    let painter = painter.with_clip_rect(rect);
+    let cell = (rect.width() / 16.0).max(8.0);
+    for layer in 0..3usize {
+        let stone = theme::mix(tint, Color32::BLACK, 0.35 + layer as f32 * 0.14);
+        for column in 0..17usize {
+            let noise = (column.wrapping_mul(37) ^ seed.wrapping_mul(13) ^ layer.wrapping_mul(71)) % 5;
+            let top = rect.top() + rect.height() * (0.32 + layer as f32 * 0.19) + noise as f32 * cell * 0.45;
+            let block = Rect::from_min_max(Pos2::new(rect.left() + column as f32 * cell, top), Pos2::new(rect.left() + (column + 1) as f32 * cell, rect.bottom()));
+            painter.rect_filled(block, CornerRadius::ZERO, stone);
+            painter.rect_filled(Rect::from_min_size(block.min, Vec2::new(cell, 3.0)), CornerRadius::ZERO, theme::mix(stone, tint, 0.45));
+        }
+    }
+}
+
 /// Card frame: a notched box (pixel style) or a rounded one (soft style).
 pub struct Card {
     margin: egui::Margin,
@@ -704,7 +720,13 @@ impl Card {
             let slot = ui.painter().add(Shape::Noop);
             let out = egui::Frame::new().inner_margin(self.margin).show(ui, add);
             let width = stroke.width.max(1.5);
-            ui.painter().set(slot, Shape::Vec(pixel_box_shapes(out.response.rect, 4.0, theme::card(), stroke.color, width)));
+            let rect = out.response.rect;
+            let mut shapes = pixel_box_shapes(rect, 4.0, theme::card(), stroke.color, width);
+            let inset = rect.shrink(2.0);
+            let sheen = theme::mix(theme::card(), Color32::WHITE, if theme::palette().dark { 0.07 } else { 0.35 });
+            shapes.push(Shape::line_segment([inset.left_top() + Vec2::new(4.0, 0.0), inset.right_top() - Vec2::new(4.0, 0.0)], Stroke::new(1.0, sheen)));
+            shapes.push(Shape::line_segment([inset.left_bottom() + Vec2::new(4.0, 0.0), inset.right_bottom() - Vec2::new(4.0, 0.0)], Stroke::new(2.0, theme::mix(theme::card(), Color32::BLACK, 0.22))));
+            ui.painter().set(slot, Shape::Vec(shapes));
             out
         };
         ui.set_opacity(saved);
@@ -764,7 +786,15 @@ pub fn section(ui: &mut Ui, icon: Icon, text: &str) {
 
 /// Section heading.
 pub fn heading(ui: &mut Ui, text: &str) {
-    ui.label(bold(text, 24.0).color(theme::text()));
+    if theme::pixel() {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(6.0, 24.0), Sense::hover());
+            paint_notched(ui.painter(), rect, 1.0, theme::green());
+            ui.label(bold(text, 24.0).color(theme::text()));
+        });
+    } else {
+        ui.label(bold(text, 24.0).color(theme::text()));
+    }
 }
 
 /// Paint a picture with rounded corners (instance icons, avatars).

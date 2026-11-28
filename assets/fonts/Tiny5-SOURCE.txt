@@ -1,0 +1,17 @@
+Tiny5
+Designer: Stefan Schmidt
+Copyright 2022-2024 The Tiny5 Project Authors
+License: SIL Open Font License 1.1; see Tiny5-OFL.txt.
+
+Upstream: https://github.com/Gissio/font_tiny5
+Revision: cd350d50285f80abb885160e5054353d02397129
+Original file: fonts/variable/Tiny5[BLED,JITT,ROND,wdth,wght].ttf
+Download: https://raw.githubusercontent.com/Gissio/font_tiny5/cd350d50285f80abb885160e5054353d02397129/fonts/variable/Tiny5%5BBLED,JITT,ROND,wdth,wght%5D.ttf
+License source: https://raw.githubusercontent.com/Gissio/font_tiny5/cd350d50285f80abb885160e5054353d02397129/OFL.txt
+SHA-256: 61966de10fa9c9d9e31e736aa9f1ea7331290deb3c0d7c57678a757ad16dfc22
+
+The font is unmodified; only its bundled file name is simplified to Tiny5.ttf.
+Its cmap includes all Russian Cyrillic letters including U+0401 and U+0451.
+Its wght axis ranges from 100 to 700, with regular weight 400; other axes
+are left at their defaults for crisp, rectangular pixel glyphs. It is an
+optional interface font; Manrope remains the launcher's default.
