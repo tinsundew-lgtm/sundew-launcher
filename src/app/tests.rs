@@ -1393,6 +1393,7 @@ fn installed_projects_are_marked_and_another_version_replaces_the_file() {
         route("/version_files", 200, known),
         route("/projects", 200, "[]"),
         route("/project/AAA/version", 200, format!("[{v2},{v1}]")),
+        route("/version/v2", 200, v2),
         route("/project/AAA", 200, project_json("AAA", "mod", &base)),
         route("/files/sodium-2.jar", 200, new_jar.clone()),
     ]);
@@ -1600,6 +1601,7 @@ fn an_installed_project_can_be_updated_from_its_card_and_changes_unfold() {
         route("/version_files", 200, known),
         route("/projects", 200, "[]"),
         route("/project/AAA/version", 200, format!("[{v1},{v2}]")),
+        route("/version/v2", 200, v2),
         route("/project/AAA", 200, project_json("AAA", "mod", &base)),
         route("/files/m-2.jar", 200, "m2"),
     ]);

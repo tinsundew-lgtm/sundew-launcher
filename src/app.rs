@@ -235,6 +235,7 @@ pub struct LimeApp {
     updates: Vec<mods::UpdateInfo>,
     updates_job: Option<Job<Vec<mods::UpdateInfo>>>,
     update_job: Option<Job<String>>,
+    mod_updates: mod_updates::ModUpdatesUi,
 
     // ---- Settings ----
     java_input: String,
@@ -423,6 +424,7 @@ impl LimeApp {
             updates: Vec::new(),
             updates_job: None,
             update_job: None,
+            mod_updates: Default::default(),
             java_input: state.java_path.clone().unwrap_or_default(),
             ram_input: if state.ram_mb > 0 {
                 state.ram_mb.to_string()
@@ -524,6 +526,7 @@ impl LimeApp {
             || self.net_job.is_some()
             || self.running_picture_jobs() > 0
             || self.skin_job.is_some()
+            || self.mod_updates.busy()
             || self.updates_job.is_some()
             || self.update_job.is_some()
             || self.new_instance_job.is_some()
@@ -612,7 +615,7 @@ impl LimeApp {
         self.poll_skin_loader();
         self.poll_screenshots();
         self.poll_updater();
-        if self.capsules.busy() { ui.disable(); }
+        if self.capsules.busy() || self.update_job.is_some() || self.mod_updates.busy() { ui.disable(); }
         self.restore_after_game();
         if self.state.ui.theme == prefs::ThemeMode::System {
             let dark = ui.ctx().system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true);
@@ -1174,6 +1177,8 @@ impl LimeApp {
             }
         }
 
+        self.poll_mod_updates();
+
         // update check
         if let Some(job) = &self.updates_job {
             if let Some(res) = drain(job) {
@@ -1201,6 +1206,8 @@ impl LimeApp {
                     Ok(msg) => self.toast = Some(msg),
                     Err(e) => self.toast = Some(format!("Ошибка обновления: {}", friendly(&e))),
                 }
+                self.mod_updates.message = self.toast.clone();
+                self.updates.clear();
                 self.installed_for = None; // перечитать список
             }
         }
@@ -3203,6 +3210,8 @@ impl LimeApp {
     // ---- «Установленные»: список, включить/выключить, удалить, обновить ----
 
     fn load_installed(&mut self, inst: &Instance) {
+        if self.update_job.is_some() || self.mod_updates.busy() { return; }
+        self.mod_updates.preview = None;
         let kind = self.content_kind;
         // a list of another instance or content type must not show while the new one loads
         let dir = mods::content_dir(&self.root, &inst.name, kind);
@@ -3221,46 +3230,9 @@ impl LimeApp {
         }));
     }
 
-    fn check_updates(&mut self, inst: &Instance) {
-        let items = self.installed_items.clone();
-        let inst = inst.clone();
-        let kind = self.content_kind;
-        let client = install::make_client();
-        self.updates_job = Some(start_detached(&client, move |c| mods::check_updates(c, &items, &inst, kind)));
-    }
-
-    /// Update one file (`only = Some(file_name)`) or everything that has an update.
-    fn apply_updates(&mut self, inst: &Instance, only: Option<&str>) {
-        let pairs: Vec<(mods::InstalledItem, modrinth::Version)> = self
-            .updates
-            .iter()
-            .filter(|u| only.map(|o| o == u.file_name).unwrap_or(true))
-            .filter_map(|u| {
-                self.installed_items
-                    .iter()
-                    .find(|i| i.file_name == u.file_name)
-                    .map(|i| (i.clone(), u.new_version.clone()))
-            })
-            .collect();
-        if pairs.is_empty() {
-            return;
-        }
-        let (inst, kind, root) = (inst.clone(), self.content_kind, self.root.clone());
-        let client = install::make_client();
-        let prog = Arc::new(install::InstallProgress::new());
-        let prog_ref = prog.clone();
-        self.update_job = Some(start_detached(&client, move |c| {
-            let mut n = 0;
-            for (item, version) in &pairs {
-                mods::apply_update(c, &root, &inst, kind, item, version, Some(&prog_ref))?;
-                n += 1;
-            }
-            Ok(format!("Обновлено файлов: {n}"))
-        }));
-        self.mod_install_prog = Some(prog);
-    }
-
     fn toggle_item(&mut self, idx: usize, enabled: bool) {
+        if self.is_busy() || self.state.instances.get(self.active_index()).is_some_and(|i| launch::is_running(&i.name)) { return; }
+        self.mod_updates.preview = None;
         let Some(item) = self.installed_items.get(idx).cloned() else { return };
         match mods::set_enabled(&item, enabled) {
             Ok(path) => {
@@ -3278,6 +3250,8 @@ impl LimeApp {
     }
 
     fn remove_item(&mut self, idx: usize) {
+        if self.is_busy() || self.state.instances.get(self.active_index()).is_some_and(|i| launch::is_running(&i.name)) { return; }
+        self.mod_updates.preview = None;
         let Some(item) = self.installed_items.get(idx).cloned() else { return };
         match mods::remove(&item) {
             Ok(()) => {
@@ -3303,11 +3277,11 @@ impl LimeApp {
             if ui::secondary(ui, Some(Icon::Refresh), "Обновить список") && self.installed_job.is_none() {
                 self.load_installed(&inst);
             }
-            let can_check = !self.installed_items.is_empty() && self.updates_job.is_none() && self.update_job.is_none();
+            let can_check = !self.installed_items.is_empty() && !self.is_busy() && !launch::is_running(&inst.name);
             if ui::button(ui, ui::BtnKind::Secondary, Some(Icon::Up), "Проверить обновления", can_check).clicked() {
                 self.check_updates(&inst);
             }
-            if !self.updates.is_empty() && self.update_job.is_none() {
+            if !self.updates.is_empty() && can_check {
                 if ui::primary(ui, Some(Icon::Download), &format!("Обновить всё ({})", self.updates.len())) {
                     self.apply_updates(&inst, None);
                 }
@@ -3316,6 +3290,9 @@ impl LimeApp {
                 ui.add(egui::Spinner::new());
             }
         });
+        self.draw_mod_update_review(ui, &inst);
+        ui.label("Обновления подбираются под Minecraft и загрузчик сборки. Совместимость определяется метаданными Modrinth. Перед заменой создаётся капсула.");
+        if launch::is_running(&inst.name) { ui.label("Остановите игру для обновления и изменения файлов."); }
         if self.update_job.is_some() {
             if let Some(prog) = &self.mod_install_prog {
                 ui.add_space(6.0);
@@ -3346,6 +3323,8 @@ impl LimeApp {
             ui::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
+                    let can_change = !self.is_busy() && !launch::is_running(&inst.name);
+                    if !can_change { ui.disable(); }
                     let mut en = item.enabled;
                     if ui::toggle(ui, &mut en, &format!("Активность: {}", item.file_name)).changed() {
                         self.toggle_item(idx, en);
@@ -3372,8 +3351,8 @@ impl LimeApp {
                             self.remove_item(idx);
                         }
                         if let Some(u) = &update {
-                            let busy = self.update_job.is_some();
-                            if ui::button(ui, ui::BtnKind::Primary, Some(Icon::Up), &u.new_version.version_number, !busy).clicked() {
+                            let busy = self.is_busy() || launch::is_running(&inst.name);
+                            if ui::button(ui, ui::BtnKind::Primary, Some(Icon::Up), &format!("{} ? {}?", u.old_version, u.new_version.version_number), !busy).clicked() {
                                 self.apply_updates(&inst, Some(&u.file_name));
                             }
                         }
@@ -4103,6 +4082,7 @@ impl LimeApp {
 
 mod cart;
 mod capsules;
+mod mod_updates;
 mod skin_loader;
 mod session;
 mod screenshots;

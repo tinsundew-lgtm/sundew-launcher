@@ -81,6 +81,13 @@ pub struct Version {
 }
 
 impl Version {
+    /// Require explicit API metadata, never infer loader or Minecraft support.
+    pub fn supports(&self, game: &str, loaders: &[&str]) -> bool {
+        !game.is_empty() && game != "latest"
+            && self.game_versions.iter().any(|v| v == game)
+            && (loaders.is_empty() || loaders.iter().any(|l| self.loaders.iter().any(|v| v == l)))
+    }
+
     /// The file a version is installed from: the primary one, else the first.
     pub fn primary_file(&self) -> Option<&ProjectFile> {
         self.files.iter().find(|f| f.primary == Some(true)).or_else(|| self.files.first())
