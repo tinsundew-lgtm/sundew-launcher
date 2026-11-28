@@ -10,9 +10,9 @@ const MANIFEST:&str="LimeCraft-launcher-windows-x64.exe.manifest.json";
 const SIGNATURE:&str="LimeCraft-launcher-windows-x64.exe.manifest.sig";
 const MAX_PAYLOAD:u64=200*1024*1024;
 const MAX_MANIFEST:u64=4096;
-// Deliberately unconfigured: replace ONLY with the independently verified 32-byte public key.
-// Never obtain a trust anchor from a release, runtime environment, or GitHub API.
-const TRUSTED_UPDATE_KEY_HEX:&str="";
+// Owner-provided 32-byte public key; never obtain a trust anchor from a release,
+// runtime environment, or GitHub API.
+const TRUSTED_UPDATE_KEY_HEX:&str="5883e196fef2c24c005f4ced176d3effe3c85d2c1dc0fe7c0b61e46dae6d488c";
 #[derive(Clone,Debug)]pub struct Release {pub version:String,url:String,pub size:u64,evidence:SignedManifest}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
