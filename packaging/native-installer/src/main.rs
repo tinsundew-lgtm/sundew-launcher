@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions),windows_subsystem="windows")]
 mod install;
+mod integration;
 #[path="../../../src/data_location.rs"]
 mod data_location;
 use std::{path::PathBuf,sync::{Arc,atomic::{AtomicUsize,Ordering},mpsc}};
@@ -63,7 +64,7 @@ impl eframe::App for Setup {
                     let dir=PathBuf::from(self.path.trim()); let progress=self.progress.clone(); let (tx,rx)=mpsc::channel(); let ctx=ui.ctx().clone();
                     self.message="Проверка и установка… Не закрывайте окно.".into();self.job=Some(rx);
                     std::thread::spawn(move || {
-                        let result=std::panic::catch_unwind(|| {install::validate_data_pointer(&dir,&data_dir)?;let exe=install::install(&dir,PAYLOAD,env!("LIMECRAFT_PAYLOAD_SHA256"),&progress)?;install::save_data_pointer(&dir,&data_dir).map_err(|e|format!("Лаунчер установлен, но выбор данных не сохранён: {e}. Не запускайте до исправления."))?;Ok(exe)}).unwrap_or_else(|_|Err("Внутренняя ошибка установки".into()));
+                        let result=std::panic::catch_unwind(|| {install::validate_data_pointer(&dir,&data_dir)?;let exe=install::install(&dir,PAYLOAD,env!("LIMECRAFT_PAYLOAD_SHA256"),&progress)?;install::save_data_pointer(&dir,&data_dir).map_err(|e|format!("Лаунчер установлен, но выбор данных не сохранён: {e}. Не запускайте до исправления."))?;integration::install(&dir).map_err(|e|format!("Приложение установлено, но ярлыки/регистрация не завершены: {e}. Повторите установку."))?;Ok(exe)}).unwrap_or_else(|_|Err("Внутренняя ошибка установки".into()));
                         let _=tx.send(result);ctx.request_repaint();
                     });
                 }
@@ -83,6 +84,25 @@ impl eframe::App for Setup {
     }
 }
 fn main()->eframe::Result<()> {
+    let args:Vec<_>=std::env::args_os().skip(1).collect();
+    let self_path=std::env::current_exe().ok();
+    let is_uninstaller=self_path.as_ref().and_then(|p|p.file_name()).is_some_and(|n|n.eq_ignore_ascii_case(integration::UNINSTALLER));
+    if is_uninstaller || !args.is_empty() {
+        if !args.is_empty() && args.as_slice()!=[std::ffi::OsString::from("--uninstall")] {
+            rfd::MessageDialog::new().set_title("LimeCraft").set_description("Неизвестные параметры. Удаление не выполнено.").show();
+            return Ok(());
+        }
+        if let Some(dir)=self_path.as_ref().and_then(|p|p.parent()) {
+            let confirmed=rfd::MessageDialog::new().set_title("Удаление LimeCraft")
+                .set_description(format!("Удалить приложение из {} для текущего пользователя?\n\nЗакройте лаунчер. Игровые данные, миры, сборки и указатель данных будут сохранены. Папка установки не удаляется.",dir.display()))
+                .set_buttons(rfd::MessageButtons::YesNo).set_level(rfd::MessageLevel::Warning).show();
+            if confirmed==rfd::MessageDialogResult::Yes {
+                let message=integration::uninstall(dir).unwrap_or_else(|e|format!("Удаление не завершено: {e}. Данные сохранены. Исправьте причину и повторите."));
+                rfd::MessageDialog::new().set_title("LimeCraft").set_description(message).show();
+            }
+        }
+        return Ok(());
+    }
     eframe::run_native("Установка LimeCraft",eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([720.0,660.0]).with_min_inner_size([680.0,620.0]),..Default::default()},Box::new(|cc| {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let mut fonts=egui::FontDefinitions::default();

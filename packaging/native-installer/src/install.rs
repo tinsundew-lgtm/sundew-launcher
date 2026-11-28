@@ -1,12 +1,34 @@
 use std::{fs,io::Write,path::{Path,PathBuf},sync::atomic::{AtomicUsize,Ordering}};
 use serde::{Serialize,Deserialize};
 use sha2::{Digest,Sha256};
-const EXE:&str="limecraft-launcher.exe";
-const RECEIPT:&str="limecraft-install.json";
-#[derive(Serialize,Deserialize)] struct Receipt { product:String, sha256:String }
-fn hash(b:&[u8])->String {hex::encode(Sha256::digest(b))}
+pub(crate) const EXE:&str="limecraft-launcher.exe";
+pub(crate) const RECEIPT:&str="limecraft-install.json";
+#[derive(Serialize,Deserialize)] pub(crate) struct Receipt {
+    pub product:String,
+    pub sha256:String,
+    #[serde(default)]
+    pub artifacts:std::collections::BTreeMap<String,String>,
+}
+pub(crate) fn hash(b:&[u8])->String {hex::encode(Sha256::digest(b))}
+pub(crate) fn read_receipt(dir:&Path)->Result<Receipt,String> {
+    let path=dir.join(RECEIPT);safe(&path)?;
+    let r:Receipt=serde_json::from_slice(&fs::read(path).map_err(error)?).map_err(error)?;
+    if r.product!="LimeCraft" || r.sha256.len()!=64 || !r.sha256.bytes().all(|b|b.is_ascii_hexdigit()) || r.artifacts.iter().any(|(k,v)| !["desktop","programs",crate::integration::UNINSTALLER].contains(&k.as_str()) || v.len()!=64 || !v.bytes().all(|b|b.is_ascii_hexdigit())) {
+        return Err("Некорректная квитанция LimeCraft".into());
+    }
+    Ok(r)
+}
+pub(crate) fn write_receipt(dir:&Path,r:&Receipt)->Result<(),String> {
+    let path=dir.join(RECEIPT);safe(&path)?;
+    let tmp=dir.join(".limecraft-receipt-stage");safe(&tmp)?;
+    new_file(&tmp,&serde_json::to_vec_pretty(r).map_err(error)?)?;
+    let result=fs::rename(&tmp,&path).map_err(error);
+    if result.is_err(){let _=fs::remove_file(tmp);}
+    result
+}
 fn error(e:impl std::fmt::Display)->String {e.to_string()}
-fn safe(p:&Path)->Result<(),String> {
+pub(crate) fn safe(p:&Path)->Result<(),String> {
+    if !p.is_absolute() || p.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir)){return Err("Нужен абсолютный путь без ..".into());}
     for p in p.ancestors() { match fs::symlink_metadata(p) {
         Ok(m)=> {
             #[cfg(windows)] { use std::os::windows::fs::MetadataExt; if m.file_attributes() & 0x400 !=0 { return Err("Путь содержит ссылку или junction".into()); } }
@@ -15,7 +37,7 @@ fn safe(p:&Path)->Result<(),String> {
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),Err(e)=>return Err(error(e)),
     }} Ok(())
 }
-fn new_file(path:&Path,bytes:&[u8])->Result<(),String> {
+pub(crate) fn new_file(path:&Path,bytes:&[u8])->Result<(),String> {
     let mut f=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(error)?;
     f.write_all(bytes).map_err(error)?; f.sync_all().map_err(error)
 }
@@ -26,10 +48,13 @@ pub fn install(dir:&Path,payload:&[u8],expected:&str,progress:&AtomicUsize)->Res
     let target=dir.join(EXE); let receipt=dir.join(RECEIPT);
     safe(&target)?; safe(&receipt)?;
     let updating=target.exists();
+    let old=if receipt.exists(){Some(read_receipt(dir)?)}else{None};
     if updating {
-        let old:Receipt=serde_json::from_slice(&fs::read(&receipt).map_err(|_|"В папке уже есть exe без квитанции LimeCraft. Выберите другую папку.")?).map_err(error)?;
-        if old.product!="LimeCraft" || hash(&fs::read(&target).map_err(error)?)!=old.sha256 {return Err("Существующий exe изменён или принадлежит другой установке; замена отменена".into());}
-    } else if receipt.exists() {return Err("Неполная старая установка: выберите новую папку".into());}
+        let old=old.as_ref().ok_or("В папке уже есть exe без квитанции LimeCraft. Выберите другую папку.")?;
+        if hash(&fs::read(&target).map_err(error)?)!=old.sha256 {return Err("Существующий exe изменён или принадлежит другой установке; замена отменена".into());}
+    }
+    // A retained receipt permits reinstall after Windows kept the running uninstaller.
+    let artifacts=old.map(|r|r.artifacts).unwrap_or_default();
     progress.store(15,Ordering::Relaxed);
     // Refuse stale stages, never overwrite arbitrary files with reserved names.
     let stage=dir.join(".limecraft-setup-stage"); safe(&stage)?;
@@ -38,13 +63,14 @@ pub fn install(dir:&Path,payload:&[u8],expected:&str,progress:&AtomicUsize)->Res
     let prepare=(|| {
         new_file(&staged,payload)?; progress.store(60,Ordering::Relaxed);
         if hash(&fs::read(&staged).map_err(error)?)!=expected {return Err("Проверка записанного exe не пройдена".into());}
-        let r=Receipt{product:"LimeCraft".into(),sha256:expected.into()};
+        let r=Receipt{product:"LimeCraft".into(),sha256:expected.into(),artifacts};
         new_file(&stage.join(RECEIPT),&serde_json::to_vec_pretty(&r).map_err(error)?)?; Ok::<_,String>(())
     })();
     if let Err(e)=prepare {let _=fs::remove_file(&staged);let _=fs::remove_file(stage.join(RECEIPT));let _=fs::remove_dir(&stage);return Err(e);}
     let mut old_exe=false; let mut old_receipt=false; let mut placed=false;
     let commit=(|| {
-        if updating {fs::rename(&target,stage.join("previous.exe")).map_err(error)?; old_exe=true; fs::rename(&receipt,stage.join("previous.json")).map_err(error)?; old_receipt=true;}
+        if updating {fs::rename(&target,stage.join("previous.exe")).map_err(error)?; old_exe=true;}
+        if receipt.exists(){fs::rename(&receipt,stage.join("previous.json")).map_err(error)?; old_receipt=true;}
         fs::rename(&staged,&target).map_err(error)?; placed=true;
         fs::rename(stage.join(RECEIPT),&receipt).map_err(error)?; Ok::<_,String>(())
     })();
