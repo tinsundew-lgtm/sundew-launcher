@@ -10,12 +10,12 @@ impl LimeApp{
             if cfg!(windows){self.updater.check=Some(start_detached(&install::make_client(),move |_|self_update::check()));}
         }
         if let Some(result)=self.updater.check.as_ref().and_then(drain){self.updater.check=None;match result{Ok(r)=>{self.updater.release=r;self.updater.message=if self.updater.release.is_some(){"Доступна новая версия".into()}else{"Установлена актуальная версия".into()};},Err(e)=>self.updater.message=format!("Проверка обновления: {e}")}}
-        if let Some(result)=self.updater.download.as_ref().and_then(drain){self.updater.download=None;self.updater.progress=None;match result{Ok(helper)=>{self.updater.helper=Some(helper);self.updater.message="Обновление проверено. Можно закрыть лаунчер и установить.".into();},Err(e)=>self.updater.message=e}}
+        if let Some(result)=self.updater.download.as_ref().and_then(drain){self.updater.download=None;self.updater.progress=None;match result{Ok(helper)=>{self.updater.helper=Some(helper);self.updater.message="Подпись Ed25519, версия, SHA256 и размер проверены. Можно установить.".into();},Err(e)=>self.updater.message=e}}
     }
     fn check_launcher_update(&mut self){self.updater.checked=true;self.updater.check=Some(start_detached(&install::make_client(),move |_|self_update::check()));self.updater.message="Проверка GitHub Releases…".into();}
     pub(super) fn draw_update_panel(&mut self,ui:&mut egui::Ui){
         ui.heading(format!("LimeCraft {}",env!("CARGO_PKG_VERSION")));
-        ui.label("Автоматическая проверка стабильных GitHub-релизов при запуске. Установка — только после подтверждения, без изменения сборок и конфигов.");
+        ui.label("Принимаются только обновления с подписью Ed25519 доверенного ключа, встроенного в эту сборку. Без настройки ключа автообновление отключено (UPDATE-SIGNING.md). Установка — после подтверждения, без изменения сборок и конфигов.");
         if ui.add_enabled(!self.updater.busy(),egui::Button::new("Проверить обновление лаунчера")).clicked(){self.check_launcher_update();}
         ui.label(&self.updater.message);
         self.draw_update_controls(ui);

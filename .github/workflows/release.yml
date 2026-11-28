@@ -80,6 +80,7 @@ jobs:
   windows:
     name: Windows (x86_64)
     runs-on: windows-latest
+    environment: release-signing
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -127,6 +128,24 @@ jobs:
           (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower() + "  $setup" | Out-File -Encoding ascii "$setup.sha256"
           "SETUP=$setup" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install signing dependency
+        run: python -m pip install cryptography==46.0.3
+
+      - name: Verify signing format
+        run: python scripts/sign-update.py --self-test
+
+      - name: Sign update manifest (required, no SHA-only fallback)
+        env:
+          LIMECRAFT_UPDATE_SIGNING_KEY: ${{ secrets.LIMECRAFT_UPDATE_SIGNING_KEY }}
+        run: python scripts/sign-update.py --artifact LimeCraft-launcher-windows-x64.exe
+
+      - name: Independently verify signed update
+        run: python scripts/sign-update.py --verify --artifact LimeCraft-launcher-windows-x64.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: LimeCraft-windows
@@ -135,6 +154,8 @@ jobs:
             ${{ env.SETUP }}.sha256
             LimeCraft-launcher-windows-x64.exe
             LimeCraft-launcher-windows-x64.exe.sha256
+            LimeCraft-launcher-windows-x64.exe.manifest.json
+            LimeCraft-launcher-windows-x64.exe.manifest.sig
             ${{ env.ARCHIVE }}
             ${{ env.ARCHIVE }}.sha256
 
@@ -147,5 +168,7 @@ jobs:
             ${{ env.SETUP }}.sha256
             LimeCraft-launcher-windows-x64.exe
             LimeCraft-launcher-windows-x64.exe.sha256
+            LimeCraft-launcher-windows-x64.exe.manifest.json
+            LimeCraft-launcher-windows-x64.exe.manifest.sig
             ${{ env.ARCHIVE }}
             ${{ env.ARCHIVE }}.sha256
